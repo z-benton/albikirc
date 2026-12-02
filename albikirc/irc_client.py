@@ -32,6 +32,9 @@ class IRCClient:
     _cap_in_progress: bool = field(default=False, init=False)
     _awaiting_auth_plus: bool = field(default=False, init=False)
     _quit_sent: bool = field(default=False, init=False)
+    _registered: bool = field(default=False, init=False)
+    _nick_retries: int = field(default=0, init=False)
+    _requested_nick: str = field(default="", init=False)
 
     # CTCP preferences
     respond_to_ctcp_version: bool = field(default=True)
@@ -42,6 +45,8 @@ class IRCClient:
     show_quit_nick_notices: bool = field(default=True)
     activity_summaries: bool = field(default=True)
     activity_window_seconds: int = field(default=10)
+    # Console: show every line received from the server, unprocessed
+    show_raw_lines: bool = field(default=False)
     # Routing
     route_notices_inline: bool = field(default=True)
 
@@ -146,8 +151,9 @@ class IRCClient:
     def _emit_status(self, text: str):
         event_bus.publish("irc.status", text=text)
 
-    def _emit_message(self, target: str, sender: str, text: str):
-        event_bus.publish("irc.message", target=target, sender=sender, text=text)
+    def _emit_message(self, target: str, sender: str, text: str, action: bool = False):
+        event_bus.publish("irc.message", target=target, sender=sender, text=text,
+                          action=action)
 
     def _emit_users(self, target: str, users: list[str]):
         event_bus.publish("irc.users", target=target, users=users)
@@ -285,7 +291,8 @@ class IRCClient:
         return prefix, None
 
     def _handle_line(self, line: str):
-        self._emit_status(f"<- {line}")
+        if self.show_raw_lines:
+            self._emit_status(f"<- {line}")
         prefix = None
         trailing = None
         # IRCv3 message tags (ignore for now, but strip so parsing works)
@@ -308,12 +315,34 @@ class IRCClient:
         handler = getattr(self, f"_handle_{cmd.lower()}", None)
         if handler:
             handler(prefix, params, trailing)
+        elif not self.show_raw_lines:
+            self._report_unhandled(prefix, cmd, params, trailing)
+
+    def _report_unhandled(self, prefix, cmd, params, trailing):
+        """Keep errors and other replies readable when raw lines are hidden."""
+        if cmd.upper() == "PONG":
+            return
+        if cmd.isdigit():
+            words = params[1:]  # The first parameter is our own nickname.
+        else:
+            sender, _ = self._parse_prefix(prefix or "")
+            words = [sender, cmd, *params] if sender else [cmd, *params]
+        if trailing:
+            words = [*words, trailing]
+        if words:
+            self._emit_status("Server: " + " ".join(words))
 
     def _handle_ping(self, prefix, params, trailing):
         self._send_raw(f"PONG :{trailing or 'ping'}")
 
     def _handle_001(self, prefix, params, trailing):  # RPL_WELCOME
         self._reconnect_attempt = 0
+        self._registered = True
+        # The welcome names the nick the server actually gave us (it may truncate).
+        if params and params[0] != "*":
+            self.nick = params[0]
+        if trailing and not self.show_raw_lines:
+            self._emit_status(f"Server: {trailing}")
         should_rejoin = self._rejoining_after_reconnect
         self._rejoining_after_reconnect = False
         if should_rejoin and self.auto_rejoin and self._desired_channels:
@@ -321,6 +350,28 @@ class IRCClient:
             self._emit_status(f"Rejoining {len(channels)} channel(s)...")
             for channel, key in channels:
                 self._send_join(channel, key)
+
+    def _handle_433(self, prefix, params, trailing):  # ERR_NICKNAMEINUSE
+        taken = params[1] if len(params) > 1 else (self.nick or "")
+        if self._registered:
+            # A /nick change was refused; the current nick is still ours.
+            self._emit_status(f"Nickname {taken} is already in use.")
+            return
+        if self._nick_retries >= 6:
+            self._emit_status(
+                f"Nickname {self._requested_nick} and its alternatives are in use. "
+                "Connect again with a different nickname."
+            )
+            self.disconnect()
+            return
+        self._nick_retries += 1
+        if self._nick_retries <= 3:
+            self.nick = self._requested_nick + "_" * self._nick_retries
+        else:
+            # Servers with short nick limits truncate underscores, so replace the tail.
+            self.nick = f"{self._requested_nick[:8]}{self._nick_retries}"
+        self._emit_status(f"Nickname {taken} is already in use. Trying {self.nick}.")
+        self._send_raw(f"NICK {self.nick}")
 
     def _handle_notice(self, prefix, params, trailing):
         if trailing is None:
@@ -418,7 +469,7 @@ class IRCClient:
             if ctcp_cmd == "ACTION":
                 # Emit as "* sender action" to the channel/pm target
                 action_text = ctcp_args or ""
-                self._emit_message(target, "*", f"{sender} {action_text}")
+                self._emit_message(target, sender, f"{sender} {action_text}", action=True)
                 return
             if self.ignore_ctcp:
                 return
@@ -516,7 +567,7 @@ class IRCClient:
         value = value.translate(str.maketrans("[]\\", "{}|"))
         return value.replace("^", "~") if self._case_mapping == "rfc1459" else value
 
-    def _handle_005(self, prefix, params, trailing):
+    def _handle_005(self, prefix, params, trailing):  # Server features; not shown
         for token in params[1:]:
             if token.startswith("CASEMAPPING="):
                 mapping = token.split("=", 1)[1]
@@ -712,6 +763,9 @@ class IRCClient:
         self._cap_in_progress = False
         self._awaiting_auth_plus = False
         self._quit_sent = False
+        self._registered = False
+        self._nick_retries = 0
+        self._requested_nick = nick
         self._case_mapping = "rfc1459"
         self._prefix_symbols = "~&@%+"
         self._stop_event = threading.Event()

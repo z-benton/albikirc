@@ -1,3 +1,4 @@
+import re
 import time
 import sys
 from collections import deque
@@ -59,6 +60,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         self.irc.activity_summaries = bool(notif.get('activity_summaries', True))
         self.irc.activity_window_seconds = int(notif.get('activity_window_seconds', 10))
         self.irc.route_notices_inline = bool(notif.get('notices_inline', True))
+        self.irc.show_raw_lines = bool(notif.get('show_raw_lines', False))
         # Connection prefs
         conn = self.settings.get('connection', {})
         self.irc.enable_tcp_keepalive = bool(conn.get('tcp_keepalive_enabled', True))
@@ -132,7 +134,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         if not restored_size:
             self.SetSize((920, 600))
 
-    def _add_chat_tab(self, title: str):
+    def _add_chat_tab(self, title: str, select: bool = False):
         chat = ChatPanel(self.notebook, on_send=self._on_send_message)
         # Apply appearance
         chat.set_show_timestamps(self._timestamps)
@@ -144,7 +146,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         except Exception:
             pass
         idx = self.notebook.GetPageCount()
-        self.notebook.AddPage(chat, title, select=True)
+        self.notebook.AddPage(chat, title, select=select)
         self._rebuild_tab_index_map()
         return idx
 
@@ -154,13 +156,16 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
             return None
         return self.notebook.GetPage(idx)
 
-    def _chat_for_target(self, target: str, create: bool = True) -> ChatPanel:
+    def _chat_for_target(self, target: str, create: bool = True,
+                         select: bool = False) -> ChatPanel:
+        """Return the tab for target. select only applies to a newly created tab,
+        and should be set only for something the user did, never for server traffic."""
         key = target.lower()
         if key in self._target_tabs:
             return self.notebook.GetPage(self._target_tabs[key])
         if not create:
             return self._current_chat()
-        idx = self._add_chat_tab(target)
+        idx = self._add_chat_tab(target, select=select)
         return self.notebook.GetPage(idx)
 
     def _rebuild_tab_index_map(self):
@@ -402,7 +407,8 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
     def _bind_events(self):
         self._event_handlers = [
             ("irc.status", lambda text: wx.CallAfter(self._on_irc_status, text)),
-            ("irc.message", lambda target, sender, text: wx.CallAfter(self._on_irc_message, target, sender, text)),
+            ("irc.message", lambda target, sender, text, action=False: wx.CallAfter(
+                self._on_irc_message, target, sender, text, action)),
             ("irc.users", lambda target, users: wx.CallAfter(self._on_irc_users, target, users)),
             ("irc.channel_list_start", lambda: wx.CallAfter(self._on_channel_list_start)),
             (
@@ -485,7 +491,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
                 channel = parts[0]
                 key = parts[1] if len(parts) > 1 else None
                 self.irc.join_channel(channel, key)
-                self._chat_for_target(channel, create=True)
+                self._chat_for_target(channel, create=True, select=True)
         dlg.Destroy()
 
     def _on_channel_list(self, evt):
@@ -522,7 +528,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
 
     def _join_from_channel_list(self, channel: str):
         self.irc.join_channel(channel)
-        self._chat_for_target(channel, create=True)
+        self._chat_for_target(channel, create=True, select=True)
 
     def _close_channel_list_on_join(self) -> bool:
         interface = self.settings.get('interface', {})
@@ -571,10 +577,15 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
                             continue
                         dup = any((x.get('host')==host and int(x.get('port',0))==int(port) and bool(x.get('use_tls',True))==tls and (x.get('name') or x.get('host',''))==name) for x in servers)
                         if not dup:
-                            servers.append({
+                            entry = {
                                 'name': name, 'host': host, 'port': int(port), 'use_tls': tls,
                                 'nick': s.get('nick',''), 'real_name': s.get('real_name',''),
-                            })
+                            }
+                            for field in ('sasl_enabled', 'sasl_username', 'tls_client_certfile',
+                                          'tls_client_keyfile', 'tcp_keepalive'):
+                                if field in s:
+                                    entry[field] = s[field]
+                            servers.append(entry)
                             added += 1
                     self.settings['servers'] = servers
                     save(self.settings)
@@ -595,11 +606,19 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
                 nick = sel.get('nick', self.settings.get('nick',''))
                 real_name = sel.get('real_name', self.settings.get('realname',''))
                 use_tls = bool(sel.get('use_tls', True))
+                sasl_password = sel.get('sasl_password', '')
+                if host and nick and sel.get('sasl_enabled', False) and not sasl_password:
+                    # Passwords are never saved, so ask each time.
+                    sasl_password = self._prompt_sasl_password(
+                        sel.get('sasl_username') or nick, host)
+                    if not sasl_password:
+                        self._on_irc_status("Not connected: no SASL password entered.")
+                        host = ''
                 if host and nick:
                     # Apply saved extras
                     self.irc.sasl_enabled = bool(sel.get('sasl_enabled', False))
                     self.irc.sasl_username = sel.get('sasl_username', nick)
-                    self.irc.sasl_password = sel.get('sasl_password', '')
+                    self.irc.sasl_password = sasl_password
                     self.irc.tls_client_certfile = sel.get('tls_client_certfile') or None
                     self.irc.tls_client_keyfile = sel.get('tls_client_keyfile') or None
                     self.irc.enable_tcp_keepalive = bool(sel.get('tcp_keepalive', True))
@@ -614,11 +633,23 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         save(self.settings)
         dlg.Destroy()
 
+    def _prompt_sasl_password(self, username: str, host: str) -> str:
+        """Ask for a SASL password; return an empty string if cancelled."""
+        with wx.PasswordEntryDialog(
+            self, f"SASL password for {username} on {host} (not saved):", "SASL password"
+        ) as dlg:
+            dlg.SetName("SASL password dialog")
+            return dlg.GetValue() if dlg.ShowModal() == wx.ID_OK else ""
+
     def _on_close_tab(self, evt):
         idx = self.notebook.GetSelection()
         if idx != wx.NOT_FOUND and self.notebook.GetPageCount() > 1:
+            target = self.notebook.GetPageText(idx)
             self.notebook.DeletePage(idx)
             self._rebuild_tab_index_map()
+            if target.startswith(("#", "&")):
+                # Also stops this channel being rejoined after a reconnect.
+                self.irc.part_channel(target)
 
     def _on_preferences(self, evt, *, speech_page=False):
         dlg = PreferencesDialog(self, self.settings, speech_page=speech_page)
@@ -643,6 +674,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
             self.irc.activity_summaries = bool(self.settings['notifications'].get('activity_summaries', True))
             self.irc.activity_window_seconds = int(self.settings['notifications'].get('activity_window_seconds', 10))
             self.irc.route_notices_inline = bool(self.settings['notifications'].get('notices_inline', True))
+            self.irc.show_raw_lines = bool(self.settings['notifications'].get('show_raw_lines', False))
             self.irc.enable_tcp_keepalive = bool(self.settings['connection'].get('tcp_keepalive_enabled', True))
             self.irc.auto_reconnect = bool(self.settings['connection'].get('auto_reconnect', True))
             self.irc.auto_rejoin = bool(self.settings['connection'].get('auto_rejoin', True))
@@ -1149,10 +1181,14 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         self._handle_slash_join(target, chat, arg)
 
     def _handle_slash_join(self, target, chat, arg):
-        chan = arg.strip()
-        if chan:
-            self.irc.join_channel(chan)
-            self._chat_for_target(chan, create=True)
+        parts = arg.split(None, 1)
+        if not parts:
+            self._on_irc_status("Usage: /join <#channel> [key]")
+            return
+        chan = parts[0] if parts[0].startswith(("#", "&")) else f"#{parts[0]}"
+        key = parts[1].strip() if len(parts) > 1 else None
+        self.irc.join_channel(chan, key)
+        self._chat_for_target(chan, create=True, select=True)
 
     def _handle_slash_list(self, target, chat, arg):
         self._request_channel_list(arg.strip() or None)
@@ -1161,12 +1197,15 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         self._handle_slash_part(target, chat, arg)
 
     def _handle_slash_part(self, target, chat, arg):
-        chan = arg.strip() or target
-        if chan.lower().startswith('#') or chan.lower().startswith('&'):
-            reason = ""
-            if ' ' in arg:
-                chan, reason = arg.split(' ', 1)
-            self.irc.part_channel(chan, reason)
+        chan, reason = target, arg.strip()
+        if reason.startswith(("#", "&")):
+            parts = reason.split(None, 1)
+            chan = parts[0]
+            reason = parts[1] if len(parts) > 1 else ""
+        if not chan.startswith(("#", "&")):
+            self._on_irc_status("Usage: /part [#channel] [reason]")
+            return
+        self.irc.part_channel(chan, reason)
 
     def _handle_slash_nick(self, target, chat, arg):
         new = arg.strip()
@@ -1204,7 +1243,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
             self._on_irc_status("Usage: /notice <target> <text>")
             return
         # Route echo to the target tab for consistency
-        dest = self._chat_for_target(tgt, create=True)
+        dest = self._chat_for_target(tgt, create=True, select=True)
         for chunk in self.irc.split_message_text(tgt, msg, "NOTICE"):
             dest.append_message(f"me: [notice] {chunk}")
         self.irc.send_notice(tgt, msg)
@@ -1273,7 +1312,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         a = arg.split(None, 1)
         nick = a[0]
         msg = a[1] if len(a) > 1 else ""
-        pm = self._chat_for_target(nick, create=True)
+        pm = self._chat_for_target(nick, create=True, select=True)
         if msg:
             for chunk in self.irc.split_message_text(nick, msg):
                 pm.append_message(f"me: {chunk}")
@@ -1436,33 +1475,28 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         except Exception:
             pass
 
-    def _disable_sounds_due_error(self, reason: str = ""):
-        # Disable sounds globally and notify once
-        if getattr(self, '_sounds_disabled_due_error', False):
+    def _report_sound_error(self, path: str, reason: str):
+        """Report each distinct sound problem once; leave sounds switched on."""
+        if not hasattr(self, '_reported_sound_errors'):
+            self._reported_sound_errors = set()
+        if (path, reason) in self._reported_sound_errors:
             return
-        self._sounds_disabled_due_error = True
-        try:
-            self.settings.setdefault('sounds', {})['enabled'] = False
-            save(self.settings)
-        except Exception:
-            pass
-        try:
-            msg = "Sounds disabled due to an error" + (f": {reason}" if reason else ".")
-            self._on_irc_status(msg)
-        except Exception:
-            pass
+        self._reported_sound_errors.add((path, reason))
+        self._on_irc_status(f"Could not play sound {path}: {reason}")
 
     def _play_sound(self, path: str):
+        if not path:
+            return  # No sound configured for this event.
         try:
             resolved = self._resolve_sound_path(path)
             if not resolved:
-                self._disable_sounds_due_error("invalid or missing path")
+                self._report_sound_error(path, "file not found")
                 return
             ok, method, err = self._play_sound_any(resolved)
             if not ok:
-                self._disable_sounds_due_error(err or f"backend {method} failed")
-        except Exception:
-            self._disable_sounds_due_error("unexpected exception during playback")
+                self._report_sound_error(path, err or f"backend {method} failed")
+        except Exception as e:
+            self._report_sound_error(path, str(e))
 
     def _on_irc_status(self, text: str):
         if text.startswith(("Connecting to ", "Connected to ", "Connect failed:",
@@ -1477,14 +1511,14 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         self._handle_status_sound(text)
         self._handle_status_tts(text)
 
-    def _on_irc_message(self, target: str, sender: str, text: str):
+    def _on_irc_message(self, target: str, sender: str, text: str, action: bool = False):
         # Route to appropriate tab; for PMs, target is our nick → use sender
         if target.lower() == (self.irc.nick or "").lower():
             tab_target = sender
         else:
             tab_target = target
         chat = self._chat_for_target(tab_target, create=True)
-        if sender == "*":
+        if action or sender == "*":
             chat.append_message(f"* {text}")
         else:
             chat.append_message(f"{sender}: {text}")
@@ -1502,17 +1536,27 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         self._handle_message_sound(target, sender, text)
         self._handle_message_tts(target, sender, text)
 
+    def _is_mention(self, text: str) -> bool:
+        """True when our current nick appears in text as a whole nickname."""
+        nick = self.irc.nick or self.settings.get('nick', '')
+        if not nick or text.startswith('[activity] '):
+            return False
+        # Characters that can be part of a nickname, so "al" does not match "also".
+        part = r"[\w\[\]\\`^{}|-]"
+        return re.search(
+            f"(?<!{part}){re.escape(nick)}(?!{part})", text, re.IGNORECASE
+        ) is not None
+
     def _handle_message_sound(self, target, sender, text):
         # Optional sounds (safe no-op if files missing)
         try:
             snd_cfg = self.settings.get('sounds', {})
             if snd_cfg.get('enabled'):
-                nick = self.settings.get('nick', '')
                 is_pm = target.lower() == (self.irc.nick or "").lower()
                 # Notices: play configured notice sound and skip regular message sound
                 if text.startswith('[notice] '):
                     self._play_sound(snd_cfg.get('notice', ''))
-                elif not is_pm and nick and nick.lower() in text.lower():
+                elif not is_pm and self._is_mention(text):
                     # Mentions only apply to channel messages
                     self._play_sound(snd_cfg.get('mention', ''))
                 else:
@@ -1537,7 +1581,6 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
         try:
             tts_cfg = self._get_tts_cfg()
             if tts_cfg.get('enabled'):
-                nick = self.settings.get('nick', '')
                 is_pm = target.lower() == (self.irc.nick or "").lower()
                 # Notices: speak as notice when enabled
                 if text.startswith('[notice] ') and tts_cfg.get('events',{}).get('notice'):
@@ -1547,7 +1590,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
                     else:
                         self._tts_speak(f"Notice from {sender} in {target}: {msg}")
                 # Mentions in channel
-                elif (not is_pm) and nick and nick.lower() in text.lower() and tts_cfg.get('events',{}).get('mention'):
+                elif (not is_pm) and self._is_mention(text) and tts_cfg.get('events',{}).get('mention'):
                     self._tts_speak(f"Mentioned by {sender} in {target}: {text}")
                 elif is_pm and tts_cfg.get('events',{}).get('private_message'):
                     self._tts_speak(f"Private message from {sender}: {text}")
@@ -1583,6 +1626,9 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
 
 
     def _on_irc_users(self, target: str, users: list[str]):
+        # An emptied list (after leaving or disconnecting) must not reopen a closed tab.
+        if not users and target.lower() not in self._target_tabs:
+            return
         chat = self._chat_for_target(target, create=True)
         chat.set_users(users)
 
@@ -1629,7 +1675,6 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
             ("notice", 'notice'),
         ]
         chat.append_message("[sound] — Testing configured sounds…")
-        any_fail = False
         for label, key in items:
             raw = snd_cfg.get(key, '') or ''
             resolved = self._resolve_sound_path(raw)
@@ -1643,16 +1688,10 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
                     ok, method, err = self._play_sound_any(resolved)
                     if not ok and err:
                         chat.append_message(f"[sound] {label}: configured='{raw}' resolved='{resolved}' exists=True ok=False via={method} err={err}")
-                        any_fail = True
                         continue
-                else:
-                    any_fail = True
                 chat.append_message(f"[sound] {label}: configured='{raw}' resolved='{resolved or 'N/A'}' exists={exists} ok={ok} via={method or 'n/a'}")
             except Exception as e:
                 chat.append_message(f"[sound] {label}: error {e}")
-                any_fail = True
-        if any_fail:
-            self._disable_sounds_due_error("one or more test sounds failed")
         chat.append_message("[sound] — Test complete.")
 
     # --- Experimental beep tones ---
@@ -1771,7 +1810,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
             sel = lb.GetSelection()
             if sel != wx.NOT_FOUND:
                 nick = lb.GetString(sel)
-                pm = self._chat_for_target(nick, create=True)
+                pm = self._chat_for_target(nick, create=True, select=True)
                 pm.focus_input()
         except Exception:
             pass
@@ -1784,7 +1823,7 @@ class MainFrame(SpeechChoicesMixin, wx.Frame):
                 sel = lb.GetSelection()
                 if sel != wx.NOT_FOUND:
                     nick = lb.GetString(sel)
-                    pm = self._chat_for_target(nick, create=True)
+                    pm = self._chat_for_target(nick, create=True, select=True)
                     pm.focus_input()
                     return  # handled
             # Not handled; propagate

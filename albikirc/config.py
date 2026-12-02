@@ -65,6 +65,7 @@ DEFAULTS: Dict[str, Any] = {
         "activity_summaries": True,
         "activity_window_seconds": 10,
         "notices_inline": True,
+        "show_raw_lines": False,
     },
     "connection": {
         "auto_reconnect": True,

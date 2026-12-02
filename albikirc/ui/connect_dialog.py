@@ -2,7 +2,7 @@ import wx
 
 
 class ConnectDialog(wx.Dialog):
-    def __init__(self, parent, host_default="", port_default=6667, nick_default="", realname_default="", use_tls_default=False, tcp_keepalive_default=True, enable_save=True):
+    def __init__(self, parent, host_default="", port_default=6697, nick_default="", realname_default="", use_tls_default=True, tcp_keepalive_default=True, enable_save=True):
         super().__init__(parent, title="Connect to IRC")
         self.SetName("Connect dialog")
 
@@ -36,6 +36,8 @@ class ConnectDialog(wx.Dialog):
         self.tls_checkbox.SetName("Use TLS checkbox")
         self.tls_checkbox.SetValue(bool(use_tls_default))
         self.tls_checkbox.SetToolTip("Enable TLS encryption for the connection")
+
+        self.tls_checkbox.Bind(wx.EVT_CHECKBOX, self._on_tls_toggled)
 
         # TCP keepalive
         self.keepalive_checkbox = wx.CheckBox(self, label="Enable TCP keepalive")
@@ -175,6 +177,13 @@ class ConnectDialog(wx.Dialog):
                 except Exception as e:
                     wx.MessageBox(f"Failed to read file: {e}", "SASL", wx.OK | wx.ICON_ERROR)
         self.Bind(wx.EVT_BUTTON, load_sasl_from_file, self.sasl_file_btn)
+    def _on_tls_toggled(self, evt):
+        # Follow the standard port, but leave a custom port alone.
+        use_tls = self.tls_checkbox.GetValue()
+        if self.port_ctrl.GetValue() == (6667 if use_tls else 6697):
+            self.port_ctrl.SetValue(6697 if use_tls else 6667)
+        evt.Skip()
+
     @property
     def host(self) -> str:
         return self.host_ctrl.GetValue().strip()

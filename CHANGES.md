@@ -1,5 +1,32 @@
 # Changes
 
+## Unreleased
+
+### Changes
+
+*   The Console no longer shows every raw server line. Errors and other replies appear in readable form, and a new `Show raw server lines in Console` preference restores the raw view.
+*   Updated outdated notes in the README, repository guidelines and feature checklist.
+*   The Connect dialog now uses TLS on port 6697 by default. TLS remains optional; toggling it switches between ports 6697 and 6667 and leaves custom ports alone.
+*   Closing a channel tab now leaves the channel, and it is not rejoined after a reconnect.
+
+### Bug Fixes
+
+*   Importing servers now keeps the SASL, client certificate and keepalive settings. Passwords are not imported.
+*   Removing a saved server now asks for confirmation, and the dialog's Cancel button is now Close because removals are kept.
+*   A sound that cannot be played is reported once in the Console instead of turning all sounds off. An empty sound path is silently skipped.
+*   Incoming messages, user list updates and status lines no longer switch to a newly created tab.
+*   Private `/me` actions now appear in the sender's tab instead of a tab named `*`.
+*   `/join` now sends a channel key separately, adds a missing `#`, and shows usage help when empty.
+*   `/part <reason>` now leaves the current channel with that reason, and shows usage help outside a channel.
+*   Saved servers using SASL now prompt for the password instead of sending an empty one. The password is not saved.
+*   A nickname already in use during login now tries alternatives, then disconnects with an explanation. A refused `/nick` keeps the current nickname.
+*   The nickname confirmed by the server at login is now used.
+*   Mention sounds and speech now follow your current nickname and match it only as a whole nickname.
+
+### Testing
+
+*   Added regression tests for tabs and slash commands, login and TLS defaults, mentions and tab closing, saved servers and sound errors, and Console output.
+
 ## Version 0.2.0
 
 ### New Features

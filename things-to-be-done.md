@@ -28,7 +28,7 @@ guide future work.
 
 ### Core IRC Protocol Handling
 
-- Nick collision handling (RPL 433) with retries or suffixing.
+- [x] Nick collision handling (RPL 433) with retries or suffixing.
 - [x] Accumulate NAMES reply chunks and handle RPL_ENDOFNAMES (366).
 - WHO/WHOX for accurate user list refresh on joins/parts.
 - MODE parsing for user and channel modes, including op/voice indicators.
@@ -67,7 +67,7 @@ guide future work.
 
 ### Chat and UI Ergonomics
 
-- Channel list (/list) dialog with filters.
+- [x] Channel list (/list) dialog with search.
 - PM tab management (close prompts, unread indicators).
 - Highlight/mention rules (custom words, per-channel settings).
 - Simple search in transcript and copy/export options.

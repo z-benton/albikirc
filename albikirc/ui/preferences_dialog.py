@@ -130,6 +130,10 @@ class PreferencesDialog(SpeechChoicesMixin, wx.Dialog):
         self.chk_notices_inline.SetName("Show notices inline checkbox")
         self.chk_notices_inline.SetToolTip("When enabled, NOTICE messages to a channel or you appear in that tab; when disabled, they appear in the Console status only")
         self.chk_notices_inline.SetValue(bool(notif.get('notices_inline', True)))
+        self.chk_raw_lines = wx.CheckBox(p_notif, label="Show raw server lines in Console")
+        self.chk_raw_lines.SetName("Show raw server lines checkbox")
+        self.chk_raw_lines.SetToolTip("Show every line received from the server, for troubleshooting")
+        self.chk_raw_lines.SetValue(bool(notif.get('show_raw_lines', False)))
         self.spin_activity_window = wx.SpinCtrl(p_notif, min=1, max=120, initial=int(notif.get('activity_window_seconds', 10)))
         self.spin_activity_window.SetName("Activity summary window seconds")
         self.spin_activity_window.SetToolTip("Number of seconds to batch activity before summarizing")
@@ -321,11 +325,10 @@ class PreferencesDialog(SpeechChoicesMixin, wx.Dialog):
         s_snd.Add(labeled_row_with_browse(p_snd, "Mention sound (path):", self.txt_sound_mention, self._browse_mention, self._test_mention), 0, wx.EXPAND | wx.ALL, 6)
         s_snd.Add(labeled_row_with_browse(p_snd, "Notice sound (path):", self.txt_sound_notice, self._browse_notice, self._test_notice), 0, wx.EXPAND | wx.ALL, 6)
         note = wx.StaticText(p_snd, label=(
-            "Note: If any configured sound fails to resolve or play, "
-            "sounds are disabled automatically. Fix the paths and re-enable "
-            "sounds in Preferences."
+            "Note: If a sound cannot be played, the Console reports it once. "
+            "Other sounds stay on."
         ))
-        note.SetName("Sounds auto-disable note")
+        note.SetName("Sound errors note")
         s_snd.Add(note, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
         # Experimental beeps
@@ -352,6 +355,7 @@ class PreferencesDialog(SpeechChoicesMixin, wx.Dialog):
         s_notif.Add(self.chk_show_quit_nick, 0, wx.ALL, 6)
         s_notif.Add(self.chk_activity_summaries, 0, wx.ALL, 6)
         s_notif.Add(self.chk_notices_inline, 0, wx.ALL, 6)
+        s_notif.Add(self.chk_raw_lines, 0, wx.ALL, 6)
         row_aw = wx.BoxSizer(wx.HORIZONTAL)
         row_aw.Add(wx.StaticText(p_notif, label="Summary window (seconds):"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         row_aw.Add(self.spin_activity_window, 0)
@@ -641,6 +645,7 @@ class PreferencesDialog(SpeechChoicesMixin, wx.Dialog):
                 'activity_summaries': self.chk_activity_summaries.GetValue(),
                 'activity_window_seconds': int(self.spin_activity_window.GetValue()),
                 'notices_inline': self.chk_notices_inline.GetValue(),
+                'show_raw_lines': self.chk_raw_lines.GetValue(),
             },
             'connection': {
                 'auto_reconnect': self.chk_auto_reconnect.GetValue(),

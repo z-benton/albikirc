@@ -1,8 +1,8 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-- Core package in `albikirc/`: `app.py` (entrypoint), `irc_client.py` (socket + protocol), `event_bus.py` (pub/sub), `config.py` (settings file helpers).
-- UI layer in `albikirc/ui/`: dialogs (connect, saved servers, preferences, help) and `main_frame.py` with chat panel composition.
+- Core package in `albikirc/`: `app.py` (entrypoint), `irc_client.py` (socket + protocol), `event_bus.py` (pub/sub), `config.py` (settings file helpers), `mac_speech.py` (macOS speech).
+- UI layer in `albikirc/ui/`: dialogs (connect, saved servers, preferences, channel list, help) and `main_frame.py` with chat panel composition.
 - Assets live in `albikirc/Sounds/` and are bundled via `package-data`; macOS build artifacts land in `build/` and `dist/` (generated).
 
 ## Build, Test, and Development Commands
@@ -18,8 +18,9 @@
 - Keep UI text accessible; set control names for screen readers (see `connect_dialog.py` and `main_frame.py`).
 
 ## Testing Guidelines
-- No automated test suite yet; do manual verification by running `python -m albikirc.app` and walking through connect/join/send flows.
-- When adding tests, colocate under `tests/` with `test_<module>.py` naming; prefer pytest-style functions and fixtures.
+- Run the suite with `uv run python -m unittest discover -s tests -v`.
+- Also verify manually by running `uv run albikirc` and walking through connect/join/send flows.
+- When adding tests, colocate under `tests/` with `test_<module>.py` naming; follow the existing `unittest.TestCase` style.
 - For behavior changes around IRC parsing or event bus routing, include reproducible scenarios or scripts in PR notes.
 
 ## Commit & Pull Request Guidelines

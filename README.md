@@ -9,7 +9,8 @@ A minimal, accessible IRC client using wxPython. Focused on VoiceOver (macOS) an
 - Timestamps and minimal theme (system/light/dark)
 - IRC client with basic IRCv3 tag parsing, CTCP handling, JOIN/PART/NICK/QUIT events, and user list updates
 - Connect dialog with labeled fields (host, port, nick, TLS, optional SASL and client cert)
-- Slash commands: /join, /part, /nick, /me, /msg, /query, /quit, /notice, /topic, /whois, /raw
+- Slash commands: /join, /list, /part, /nick, /me, /msg, /query, /quit, /notice, /topic, /whois, /raw
+- Channel list browser with search
 - Event bus for decoupling UI and IRC client
 
 ## Requirements
@@ -124,8 +125,10 @@ Linux notes: ensure GTK3 runtime and development headers are installed so wxPyth
 
 ## Shortcuts
 - Connect: Cmd/Ctrl+N
+- Connect to Saved: Cmd/Ctrl+Shift+N
 - Join Channel: Cmd/Ctrl+J
-- Close Tab: Cmd/Ctrl+W
+- Channel List: Cmd/Ctrl+L
+- Close Tab: Cmd/Ctrl+W (closing a channel tab leaves the channel)
 - Preferences: Cmd/Ctrl+,
 - Focus Message Input: Cmd/Ctrl+Shift+M
 - Send Message: Enter (with input focused)
@@ -145,8 +148,8 @@ Linux notes: ensure GTK3 runtime and development headers are installed so wxPyth
 ## Next Steps
 - Add per‑server and identity preferences
 - Theming and message formatting
-  
-Implemented in this version: window/tab restore, timestamps, minimal theme, and direct messages via /msg, /query, or user list double‑click.
+
+See `things-to-be-done.md` for the full list. Window size and position are restored between sessions; open tabs are not yet restored.
 
 <!-- SwiftUI prototype not included in this repo; section removed to avoid confusion. -->
 
@@ -167,6 +170,7 @@ This project is licensed under the Apache License, Version 2.0. See the `LICENSE
   - `Compact activity summaries`: batch join/part/kick into a single summary line per interval instead of many lines.
   - `Summary window (seconds)`: how long to batch activity before summarizing (default 10s).
   - `Show NOTICEs inline in tabs`: when enabled, NOTICEs targeting a channel or you (PM) appear inline in that conversation with a `[notice]` label; when disabled, they appear only as Console status lines.
+  - `Show raw server lines in Console`: off by default; when enabled, every line received from the server is shown as is, for troubleshooting.
 - Connection:
   - `Reconnect automatically`: reconnect after an unexpected socket loss using bounded exponential backoff (2–60 seconds).
   - `Rejoin channels after reconnecting`: after the server welcome completes, rejoin channels that were active before the connection was lost. Channels you part or are kicked from are not rejoined.
@@ -174,9 +178,16 @@ This project is licensed under the Apache License, Version 2.0. See the `LICENSE
 - Sounds: A bundled sound pack is enabled by default with event-specific sounds for messages, mentions, notices, channel messages, and private/query messages. You can point each event to a custom file.
   - Playback interrupts in-flight clips so new alerts are heard immediately.
   - Experimental: Optional synthesized beep tones (ascending on send, descending on receive) remain opt-in.
-- Text to Speech: On macOS, the app uses Apple’s `say` command path for selected voices and keeps a helper process alive to reduce per-message startup lag. An experimental option can try routing announcements through VoiceOver when VoiceOver is enabled and allowed to be controlled with AppleScript.
+- Text to Speech: On macOS, the app speaks through Apple’s `AVSpeechSynthesizer`, falling back to the `say` command if that framework is unavailable. An experimental option can try routing announcements through VoiceOver when VoiceOver is enabled and allowed to be controlled with AppleScript.
 
 ## Behavior Details
+- Console: Server errors and replies are shown in readable form. Turn on `Show raw server lines in Console` in Preferences (Notifications) to see every line as received.
+- Saved servers: Removing one asks for confirmation. Import keeps connection settings but not passwords.
+- Sound errors: A sound that cannot be played is reported once in the Console; sounds stay on.
+- TLS: New connections use TLS on port 6697 by default. Uncheck `Use TLS` to connect without encryption.
+- Login: Saved servers using SASL ask for the password each time. If your nickname is taken during login, alternatives are tried automatically.
+- Mentions: Your current nickname must appear as a whole nickname, ignoring case.
+- Tabs: Tabs created by server activity open in the background.
 - Message tags: The client strips IRCv3 message tags (lines starting with `@`) for robust parsing, so messages from servers with tags display correctly.
 - User list tracking: The client maintains in‑memory channel membership and updates the sidebar immediately on JOIN/PART/KICK/QUIT/NICK without issuing extra `NAMES` calls. Initial membership accumulates across `RPL_NAMREPLY` (353) chunks until
   `RPL_ENDOFNAMES` (366), preserving membership changes received in between.
@@ -191,6 +202,7 @@ This project is licensed under the Apache License, Version 2.0. See the `LICENSE
 ## Slash Commands
 
 - `/join <#channel> [key]` — Join a channel, optionally with a key. Alias: `/j`
+- `/list [mask]` — Browse channels on the server.
 - `/part [#channel] [reason]` — Leave the current or given channel. Alias: `/p`
 - `/nick <newnick>` — Change your nickname.
 - `/me <action>` — Send an action to the current tab (echoed as `* <your-nick> action`).
@@ -215,6 +227,8 @@ The tests use local socket pairs and simulated connection delays; no external IR
 server or saved configuration is needed. Scenarios cover slow connection/TLS
 cancellation, reconnect races, registration order, multi-chunk NAMES replies,
 interleaved membership events, and disconnect cleanup.
+They also cover tab selection, slash commands, login, mentions, server import and
+removal, sound errors, and Console output.
 
 For manual verification, run `uv run albikirc`, connect to a slow or unreachable
 host, and check that menus, message input, and window closing remain responsive.

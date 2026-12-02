@@ -18,8 +18,8 @@ class SavedServersDialog(wx.Dialog):
         btn_remove.SetName("Remove button")
         btn_remove.SetToolTip("Remove the selected server from the list")
 
-        btn_cancel = wx.Button(self, wx.ID_CANCEL, "Cancel")
-        btn_cancel.SetName("Cancel button")
+        btn_cancel = wx.Button(self, wx.ID_CANCEL, "Close")
+        btn_cancel.SetName("Close button")
         btn_cancel.SetToolTip("Close this dialog without connecting")
 
         btns = wx.BoxSizer(wx.HORIZONTAL)
@@ -54,9 +54,17 @@ class SavedServersDialog(wx.Dialog):
 
     def _on_remove(self, evt):
         sel = self.listbox.GetSelection()
-        if sel != wx.NOT_FOUND:
+        if sel != wx.NOT_FOUND and self._confirm_remove(self._servers[sel]):
             del self._servers[sel]
             self.listbox.Delete(sel)
+
+    def _confirm_remove(self, server) -> bool:
+        name = server.get('name') or server.get('host', '')
+        with wx.MessageDialog(
+            self, f"Remove the saved server {name}? This cannot be undone.", "Remove Server",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+        ) as dlg:
+            return dlg.ShowModal() == wx.ID_YES
 
     @property
     def selected(self):
